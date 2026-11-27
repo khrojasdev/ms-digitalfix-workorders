@@ -27,6 +27,8 @@ import java.time.LocalDateTime;
  *   lleva esperando y detecta atrasos (SLA) sin otra consulta.
  * - ocurridoEn: hora del hecho, en UTC.
  * - correlacionId: para seguir la acción del usuario por todos los servicios.
+ * - creadorId: el cliente dueño de la orden; el BFF lo usa para mostrarle en
+ *   vivo solo sus propias órdenes.
  */
 public record ActividadOrdenEvento(
         int version,
@@ -44,7 +46,8 @@ public record ActividadOrdenEvento(
         String nota,
         LocalDateTime ordenCreadaEn,
         Instant ocurridoEn,
-        String correlacionId
+        String correlacionId,
+        String creadorId
 ) {
     public static final int VERSION_ACTUAL = 1;
 
@@ -66,7 +69,8 @@ public record ActividadOrdenEvento(
                 e.nota(),
                 ordenCreadaEn,
                 Instant.now(),
-                e.correlacionId());
+                e.correlacionId(),
+                e.creadorId());
     }
 
     /** La clave del mensaje en Kafka. */

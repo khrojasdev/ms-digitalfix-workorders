@@ -42,7 +42,7 @@ class KafkaActividadOrdenPublisherTest {
     private static ActividadOrdenEvento evento(String tipo) {
         return new ActividadOrdenEvento(ActividadOrdenEvento.VERSION_ACTUAL, "ev-1", tipo, 42L, 9L, 3L,
                 "EN_DESPLAZAMIENTO", tipo, null, "Ana", "oid-ana", "Ana", "Pinchazo",
-                LocalDateTime.now(), Instant.now(), "corr-123");
+                LocalDateTime.now(), Instant.now(), "corr-123", "oid-cliente");
     }
 
     @SuppressWarnings("unchecked")
