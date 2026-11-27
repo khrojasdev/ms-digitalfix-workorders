@@ -2,11 +2,14 @@ package cl.duoc.digitalfix.workorders.service;
 
 import cl.duoc.digitalfix.workorders.config.ContextoEmpresa;
 import cl.duoc.digitalfix.workorders.config.Permisos;
+import cl.duoc.digitalfix.workorders.domain.EstadoOrden;
+import cl.duoc.digitalfix.workorders.domain.OrdenDeTrabajo;
 import cl.duoc.digitalfix.workorders.domain.Tecnico;
 import cl.duoc.digitalfix.workorders.error.AccesoDenegado;
 import cl.duoc.digitalfix.workorders.error.Conflicto;
 import cl.duoc.digitalfix.workorders.error.RecursoNoEncontrado;
 import cl.duoc.digitalfix.workorders.error.SolicitudInvalida;
+import cl.duoc.digitalfix.workorders.repository.OrdenDeTrabajoRepository;
 import cl.duoc.digitalfix.workorders.repository.TecnicoRepository;
 import cl.duoc.digitalfix.workorders.web.dto.TecnicoRespuestaDto;
 import cl.duoc.digitalfix.workorders.web.dto.TecnicoSolicitudDto;
@@ -15,8 +18,10 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /** Tecnicos de terreno de la empresa. Los gestiona el ADMIN o el SUPERVISOR. */
 @Service
@@ -25,9 +30,11 @@ public class TecnicoService {
     private static final Logger log = LoggerFactory.getLogger(TecnicoService.class);
 
     private final TecnicoRepository repository;
+    private final OrdenDeTrabajoRepository ordenes;
 
-    public TecnicoService(TecnicoRepository repository) {
+    public TecnicoService(TecnicoRepository repository, OrdenDeTrabajoRepository ordenes) {
         this.repository = repository;
+        this.ordenes = ordenes;
     }
 
     @Transactional(readOnly = true)
@@ -62,7 +69,8 @@ public class TecnicoService {
         tecnico.actualizar(dto.nombre().trim(), email, limpiar(dto.telefono()), limpiar(dto.especialidad()));
         if (Boolean.TRUE.equals(dto.activo())) {
             tecnico.reactivar();
-        } else if (Boolean.FALSE.equals(dto.activo())) {
+        } else if (Boolean.FALSE.equals(dto.activo()) && tecnico.isActivo()) {
+            exigirSinOrdenesActivas(tecnico, contexto);
             tecnico.desactivar();
         }
         return TecnicoRespuestaDto.desde(repository.save(tecnico));
@@ -73,8 +81,25 @@ public class TecnicoService {
     public TecnicoRespuestaDto desactivar(Long id, ContextoEmpresa contexto) {
         Permisos.exigirAlguno(contexto, Permisos.GESTION);
         Tecnico tecnico = buscarDeLaEmpresa(id, contexto);
+        exigirSinOrdenesActivas(tecnico, contexto);
         tecnico.desactivar();
         return TecnicoRespuestaDto.desde(repository.save(tecnico));
+    }
+
+    /**
+     * Un tecnico con ordenes a cargo (asignadas, en camino o en ejecucion) no
+     * se desactiva: esas ordenes quedarian con un tecnico que ya no puede
+     * entrar. Primero hay que reasignarlas o liberarlas.
+     */
+    private void exigirSinOrdenesActivas(Tecnico tecnico, ContextoEmpresa contexto) {
+        List<OrdenDeTrabajo> activas = ordenes.findByEmpresaIdAndTecnicoIdAndEstadoIn(contexto.companyId(),
+                tecnico.getId(), EnumSet.of(EstadoOrden.ASIGNADA, EstadoOrden.EN_DESPLAZAMIENTO, EstadoOrden.EN_EJECUCION));
+        if (!activas.isEmpty()) {
+            String numeros = activas.stream().map(o -> "#" + o.getId()).collect(Collectors.joining(", "));
+            throw new Conflicto(tecnico.getNombre() + " tiene " + activas.size()
+                    + (activas.size() == 1 ? " orden activa (" : " ordenes activas (") + numeros
+                    + "). Reasignalas antes de desactivarlo.");
+        }
     }
 
     /** Tecnico de la empresa del contexto. Si es de otra empresa, responde como si no existiera. */

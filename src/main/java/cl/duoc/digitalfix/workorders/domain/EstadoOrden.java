@@ -12,10 +12,15 @@ import java.util.Set;
  * CREADA -> ASIGNADA -> EN_DESPLAZAMIENTO -> EN_EJECUCION -> CERRADA
  *    \          \               \
  *     +----------+---------------+--> CANCELADA
+ *
+ * ASIGNADA / EN_DESPLAZAMIENTO / EN_EJECUCION --(el tecnico no puede seguir)--> POR_REASIGNAR
+ * POR_REASIGNAR --(se asigna otro tecnico)--> ASIGNADA
  * </pre>
  *
- * ASIGNADA solo se alcanza asignando un tecnico (PUT /{id}/asignacion), no con
- * un cambio de estado suelto. CERRADA y CANCELADA son finales.
+ * ASIGNADA solo se alcanza asignando un tecnico (PUT /{id}/asignacion) y
+ * POR_REASIGNAR solo liberando la orden (PUT /{id}/liberacion, con motivo);
+ * ninguno de los dos es un cambio de estado suelto. CERRADA y CANCELADA son
+ * finales.
  */
 public enum EstadoOrden {
     CREADA,
@@ -23,15 +28,18 @@ public enum EstadoOrden {
     EN_DESPLAZAMIENTO,
     EN_EJECUCION,
     CERRADA,
-    CANCELADA;
+    CANCELADA,
+    /** El tecnico no pudo seguir (vehiculo, salud, falta de repuestos...): espera otro tecnico. */
+    POR_REASIGNAR;
 
     /** Estados a los que se puede pasar con un cambio de estado (sin contar la asignacion). */
     public Set<EstadoOrden> siguientes() {
         return switch (this) {
             case CREADA -> EnumSet.of(CANCELADA);
-            case ASIGNADA -> EnumSet.of(EN_DESPLAZAMIENTO, CANCELADA);
-            case EN_DESPLAZAMIENTO -> EnumSet.of(EN_EJECUCION, CANCELADA);
-            case EN_EJECUCION -> EnumSet.of(CERRADA);
+            case ASIGNADA -> EnumSet.of(EN_DESPLAZAMIENTO, CANCELADA, POR_REASIGNAR);
+            case EN_DESPLAZAMIENTO -> EnumSet.of(EN_EJECUCION, CANCELADA, POR_REASIGNAR);
+            case EN_EJECUCION -> EnumSet.of(CERRADA, POR_REASIGNAR);
+            case POR_REASIGNAR -> EnumSet.of(CANCELADA);
             case CERRADA, CANCELADA -> EnumSet.noneOf(EstadoOrden.class);
         };
     }
@@ -44,9 +52,28 @@ public enum EstadoOrden {
         return this == CERRADA || this == CANCELADA;
     }
 
-    /** Solo se asigna (o reasigna) tecnico antes de que salga a terreno. */
+    /**
+     * Se asigna o reasigna tecnico mientras nadie este trabajando en la orden:
+     * creada, asignada, en camino (el supervisor cambia al tecnico en transito)
+     * o liberada por el tecnico anterior.
+     */
     public boolean admiteAsignacion() {
-        return this == CREADA || this == ASIGNADA;
+        return this == CREADA || this == ASIGNADA || this == EN_DESPLAZAMIENTO || this == POR_REASIGNAR;
+    }
+
+    /** Hay un tecnico a cargo: asignada, en camino o trabajando. */
+    public boolean tieneTecnicoActivo() {
+        return this == ASIGNADA || this == EN_DESPLAZAMIENTO || this == EN_EJECUCION;
+    }
+
+    /** El tecnico puede liberarla (no puede seguir) mientras la tenga a cargo. */
+    public boolean admiteLiberacion() {
+        return tieneTecnicoActivo();
+    }
+
+    /** El cliente puede cancelar su orden mientras el tecnico no haya salido a terreno. */
+    public boolean admiteCancelacionDelCliente() {
+        return this == CREADA || this == ASIGNADA || this == POR_REASIGNAR;
     }
 
     /**

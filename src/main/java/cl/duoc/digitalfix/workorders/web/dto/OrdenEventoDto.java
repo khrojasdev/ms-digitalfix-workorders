@@ -12,7 +12,7 @@ import java.time.LocalDateTime;
  */
 public record OrdenEventoDto(
         String eventKey,          // Clave unica de idempotencia
-        String tipoEvento,        // CREADA, ASIGNADA, EN_DESPLAZAMIENTO, EN_EJECUCION, CERRADA, CANCELADA
+        String tipoEvento,        // CREADA, ASIGNADA, EN_DESPLAZAMIENTO, EN_EJECUCION, CERRADA, CANCELADA, POR_REASIGNAR
         Long ordenId,
         String autorId,           // OID de quien hizo el cambio
         Long empresaId,

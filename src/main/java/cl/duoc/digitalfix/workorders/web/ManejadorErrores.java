@@ -7,6 +7,7 @@ import cl.duoc.digitalfix.workorders.error.SolicitudInvalida;
 import cl.duoc.digitalfix.workorders.error.TransicionInvalida;
 import cl.duoc.digitalfix.workorders.web.dto.RespuestaError;
 import org.springframework.http.HttpStatus;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -43,6 +44,18 @@ public class ManejadorErrores {
     public ResponseEntity<RespuestaError> manejarConflicto(Conflicto ex) {
         return ResponseEntity.status(HttpStatus.CONFLICT)
                 .body(RespuestaError.crear("CONFLICTO", ex.getMessage()));
+    }
+
+    /**
+     * Dos personas cambiaron la misma orden al mismo tiempo: la version de la
+     * fila ya no es la que se leyo. La segunda escritura se rechaza para no
+     * pisar a la primera.
+     */
+    @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
+    public ResponseEntity<RespuestaError> manejarConcurrencia(ObjectOptimisticLockingFailureException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(RespuestaError.crear("MODIFICADA_POR_OTRO",
+                        "Otra persona modifico esta orden al mismo tiempo. Actualiza la pantalla y vuelve a intentarlo."));
     }
 
     // Atrapa los errores de validación (ej. @NotNull, @Size en los DTOs)

@@ -13,4 +13,7 @@ public interface OrdenDeTrabajoRepository extends JpaRepository<OrdenDeTrabajo, 
 
     // Las ordenes asignadas a un tecnico, para su vista "Mis ordenes"
     List<OrdenDeTrabajo> findByEmpresaIdAndTecnicoIdOrderByFechaCreacionDesc(Long empresaId, Long tecnicoId);
+    // Las que un tecnico tiene a cargo en ciertos estados (para no desactivarlo con trabajo pendiente)
+    List<OrdenDeTrabajo> findByEmpresaIdAndTecnicoIdAndEstadoIn(Long empresaId, Long tecnicoId,
+                                                                java.util.Collection<cl.duoc.digitalfix.workorders.domain.EstadoOrden> estados);
 }

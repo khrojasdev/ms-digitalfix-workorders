@@ -9,9 +9,16 @@ public record AsignacionDto(
         Long tecnicoId,
 
         @Size(max = 500, message = "El comentario admite hasta 500 caracteres")
-        String comentario
+        String comentario,
+
+        // Opcional: la version que vio el supervisor (ver CambioEstadoDto).
+        Long version
 ) {
     public AsignacionDto(Long tecnicoId) {
-        this(tecnicoId, null);
+        this(tecnicoId, null, null);
+    }
+
+    public AsignacionDto(Long tecnicoId, String comentario) {
+        this(tecnicoId, comentario, null);
     }
 }
