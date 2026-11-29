@@ -26,7 +26,29 @@ class EstadoOrdenTest {
         assertThat(CREADA.puedePasarA(ASIGNADA)).isFalse();
         assertThat(CREADA.admiteAsignacion()).isTrue();
         assertThat(ASIGNADA.admiteAsignacion()).isTrue();
-        assertThat(EN_DESPLAZAMIENTO.admiteAsignacion()).isFalse();
+        // Se reasigna tambien en transito; con el tecnico trabajando, no.
+        assertThat(EN_DESPLAZAMIENTO.admiteAsignacion()).isTrue();
+        assertThat(EN_EJECUCION.admiteAsignacion()).isFalse();
+        assertThat(POR_REASIGNAR.admiteAsignacion()).isTrue();
+    }
+
+    @Test
+    void elTecnicoLiberaMientrasTengaLaOrdenACargo() {
+        assertThat(ASIGNADA.admiteLiberacion()).isTrue();
+        assertThat(EN_DESPLAZAMIENTO.admiteLiberacion()).isTrue();
+        assertThat(EN_EJECUCION.admiteLiberacion()).isTrue();
+        assertThat(CREADA.admiteLiberacion()).isFalse();
+        assertThat(POR_REASIGNAR.admiteLiberacion()).isFalse();
+        assertThat(POR_REASIGNAR.siguientes()).containsExactly(CANCELADA);
+    }
+
+    @Test
+    void elClienteCancelaSoloAntesDeQueElTecnicoSalga() {
+        assertThat(CREADA.admiteCancelacionDelCliente()).isTrue();
+        assertThat(ASIGNADA.admiteCancelacionDelCliente()).isTrue();
+        assertThat(POR_REASIGNAR.admiteCancelacionDelCliente()).isTrue();
+        assertThat(EN_DESPLAZAMIENTO.admiteCancelacionDelCliente()).isFalse();
+        assertThat(EN_EJECUCION.admiteCancelacionDelCliente()).isFalse();
     }
 
     @Test

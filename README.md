@@ -23,13 +23,36 @@ Todas las rutas llegan por el BFF, que agrega la empresa, el usuario y los roles
 | GET | `/api/workorders?status=&from=&to=` | todos menos TECNICO | Lista con filtros opcionales; el CLIENTE ve solo las suyas |
 | GET | `/api/workorders/{id}` | segun rol | Detalle con su historial (CLIENTE: las suyas; TECNICO: las asignadas) |
 | GET | `/api/workorders/mias` | TECNICO | Su ficha y sus ordenes asignadas |
-| PUT | `/api/workorders/{id}/status` | ADMIN, SUPERVISOR, TECNICO | `{"status": "...", "comentario": "opcional"}` |
-| PUT | `/api/workorders/{id}/asignacion` | ADMIN, SUPERVISOR | `{"tecnicoId": 3, "comentario": "opcional"}` |
+| PUT | `/api/workorders/{id}/status` | ADMIN, SUPERVISOR, TECNICO, CLIENTE (solo cancelar) | `{"status": "...", "comentario": "opcional", "version": 4}` |
+| PUT | `/api/workorders/{id}/asignacion` | ADMIN, SUPERVISOR | `{"tecnicoId": 3, "comentario": "opcional", "version": 4}`; tambien reasigna |
+| PUT | `/api/workorders/{id}/liberacion` | TECNICO a cargo, ADMIN, SUPERVISOR | `{"motivo": "Se averio la camioneta"}`; la orden queda POR_REASIGNAR |
 | GET/POST/PUT/DELETE | `/api/workorders/tecnicos` | ADMIN, SUPERVISOR | Tecnicos de terreno |
 
 Ciclo de la orden: `CREADA -> ASIGNADA -> EN_DESPLAZAMIENTO -> EN_EJECUCION -> CERRADA`,
-con `CANCELADA` desde CREADA, ASIGNADA o EN_DESPLAZAMIENTO. Un cambio no permitido
-responde 409 (por ejemplo "No se puede pasar a EN_EJECUCION sin ASIGNAR un tecnico").
+con `CANCELADA` desde CREADA, ASIGNADA, EN_DESPLAZAMIENTO o POR_REASIGNAR. Un cambio no
+permitido responde 409 (por ejemplo "No se puede pasar a EN_EJECUCION sin ASIGNAR un tecnico").
+
+### Casos borde
+
+- **El tecnico no puede seguir** (falla del vehiculo, salud, falta un repuesto). Desde
+  ASIGNADA, EN_DESPLAZAMIENTO o EN_EJECUCION libera la orden con un motivo obligatorio.
+  Queda `POR_REASIGNAR`, sin tecnico, con "Liberada por <nombre>: <motivo>" en el
+  historial. Sale de sus ordenes y deja de poder tocarla. A POR_REASIGNAR no se llega
+  con un cambio de estado suelto: solo por `/liberacion`.
+- **Reasignar en transito.** El supervisor puede asignar otro tecnico con la orden
+  ASIGNADA, EN_DESPLAZAMIENTO o POR_REASIGNAR. La orden vuelve a ASIGNADA y el
+  historial dice "Reasignada a X (antes: Y)". Con la orden EN_EJECUCION hay que
+  liberarla primero, para que el motivo quede registrado.
+- **El cliente cancela.** Solo su propia orden y solo mientras nadie va en camino
+  (CREADA, ASIGNADA o POR_REASIGNAR). Con el tecnico en ruta responde 409 y le pide
+  hablar con el supervisor. La cancelacion viaja como evento y catalog devuelve el
+  stock que se habia descontado al asignar.
+- **Dos personas cambian la misma orden.** Cada orden tiene `version` (`@Version` de
+  JPA). Si el cambio trae la version que vio quien lo hace y la orden ya cambio,
+  responde 409 `CONFLICTO`. Si dos escrituras chocan en la base, la segunda responde
+  409 `MODIFICADA_POR_OTRO`. En ningun caso se pisa el cambio del otro.
+- **Desactivar un tecnico con trabajo a cargo.** Responde 409 con el numero de las
+  ordenes activas; primero hay que reasignarlas o liberarlas.
 
 Cada paso queda en `historial_orden` con quien lo hizo y el comentario, si lo hubo.
 
@@ -53,6 +76,28 @@ Nombres en `application.yml` (`amqp.*`) y exchange declarado en `config/RabbitMQ
 El evento lleva `eventKey` (idempotencia), `correlacionId` (si la peticion no trae
 uno se usa la propia clave), estado anterior y nuevo, servicio, tecnico y la nota
 del cambio.
+
+## Streaming (Kafka)
+
+Ademas de RabbitMQ, cada hecho de la orden se publica en el topico
+`digitalfix.ordenes.actividad` (3 particiones, 3 replicas, `cleanup.policy=delete`,
+retencion de 7 dias, `min.insync.replicas=2`). RabbitMQ reparte tareas que se hacen
+una vez (auditar, descontar stock, avisar); Kafka guarda el flujo de hechos para que
+varios consumidores lo lean en tiempo real o lo vuelvan a leer desde el inicio.
+
+- Clave del mensaje = id de la orden: todos los eventos de una orden caen en la misma
+  particion y se leen en orden.
+- Productor confiable: `acks=all`, `enable.idempotence=true`, compresion lz4.
+- Se publica despues del commit (`DespuesDelCommit`): un rollback no deja eventos
+  de cambios que no existieron.
+- Si Kafka no responde, la orden igual se guarda (espera maxima de 5 s) y el error
+  queda en el log con la orden y el tipo de evento.
+- El topico se declara en `config/KafkaConfig` con los parametros de `digitalfix.kafka`
+  en `application.yml`; el mismo topico lo crea el script de digitalfix-infra.
+- `KAFKA_HABILITADO=false` lo apaga (pruebas y desarrollo sin brokers).
+
+Lo consumen ms-digitalfix-report (metricas en vivo y alertas de SLA) y el BFF
+(panel en vivo por SSE).
 
 ## Integrantes
 

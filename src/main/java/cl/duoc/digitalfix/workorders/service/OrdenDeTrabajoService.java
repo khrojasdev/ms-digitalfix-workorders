@@ -7,12 +7,15 @@ import cl.duoc.digitalfix.workorders.domain.EstadoOrden;
 import cl.duoc.digitalfix.workorders.domain.OrdenDeTrabajo;
 import cl.duoc.digitalfix.workorders.domain.Tecnico;
 import cl.duoc.digitalfix.workorders.error.AccesoDenegado;
+import cl.duoc.digitalfix.workorders.error.Conflicto;
 import cl.duoc.digitalfix.workorders.error.RecursoNoEncontrado;
 import cl.duoc.digitalfix.workorders.error.SolicitudInvalida;
 import cl.duoc.digitalfix.workorders.error.TransicionInvalida;
 import cl.duoc.digitalfix.workorders.repository.CambioDeEstadoRepository;
 import cl.duoc.digitalfix.workorders.repository.OrdenDeTrabajoRepository;
 import cl.duoc.digitalfix.workorders.repository.TecnicoRepository;
+import cl.duoc.digitalfix.workorders.streaming.ActividadOrdenEvento;
+import cl.duoc.digitalfix.workorders.streaming.ActividadOrdenPublisher;
 import cl.duoc.digitalfix.workorders.web.dto.CambioDeEstadoDto;
 import cl.duoc.digitalfix.workorders.web.dto.MisOrdenesDto;
 import cl.duoc.digitalfix.workorders.web.dto.OrdenDetalleDto;
@@ -41,15 +44,17 @@ public class OrdenDeTrabajoService {
     private final TecnicoService tecnicos;
     private final TecnicoRepository tecnicoRepository;
     private final CambioDeEstadoRepository historial;
+    private final ActividadOrdenPublisher actividad;
 
     public OrdenDeTrabajoService(OrdenDeTrabajoRepository repository, OrdenEventoPublisher publisher,
                                  TecnicoService tecnicos, TecnicoRepository tecnicoRepository,
-                                 CambioDeEstadoRepository historial) {
+                                 CambioDeEstadoRepository historial, ActividadOrdenPublisher actividad) {
         this.repository = repository;
         this.publisher = publisher;
         this.tecnicos = tecnicos;
         this.tecnicoRepository = tecnicoRepository;
         this.historial = historial;
+        this.actividad = actividad;
     }
 
     @Transactional
@@ -61,7 +66,7 @@ public class OrdenDeTrabajoService {
                 dto.comentarios()
         );
 
-        orden = repository.save(orden);
+        orden = repository.saveAndFlush(orden);
         registrarPaso(orden, null, contexto, null);
 
         emitirEvento(orden, "CREADA", null, contexto, null);
@@ -81,14 +86,26 @@ public class OrdenDeTrabajoService {
     @Transactional
     public OrdenRespuestaDto cambiarEstado(Long ordenId, EstadoOrden nuevoEstado, String comentario,
                                            ContextoEmpresa contexto) {
+        return cambiarEstado(ordenId, nuevoEstado, comentario, null, contexto);
+    }
+
+    /**
+     * Igual que el anterior, pero si viene la version que vio quien hace el
+     * cambio y la orden ya no esta en esa version, responde 409 (otra persona
+     * la modifico entretanto).
+     */
+    @Transactional
+    public OrdenRespuestaDto cambiarEstado(Long ordenId, EstadoOrden nuevoEstado, String comentario,
+                                           Long versionEsperada, ContextoEmpresa contexto) {
         OrdenDeTrabajo orden = buscarDeLaEmpresa(ordenId, contexto);
+        verificarVersion(orden, versionEsperada);
 
         autorizarCambio(orden, nuevoEstado, contexto);
         validarTransicion(orden, nuevoEstado);
 
         EstadoOrden anterior = orden.getEstado();
         orden.setEstado(nuevoEstado);
-        orden = repository.save(orden);
+        orden = repository.saveAndFlush(orden);
         String nota = limpiar(comentario);
         registrarPaso(orden, anterior, contexto, nota);
 
@@ -110,12 +127,27 @@ public class OrdenDeTrabajoService {
 
     @Transactional
     public OrdenRespuestaDto asignarTecnico(Long ordenId, Long tecnicoId, String comentario, ContextoEmpresa contexto) {
+        return asignarTecnico(ordenId, tecnicoId, comentario, null, contexto);
+    }
+
+    /**
+     * Asigna o reasigna. Se puede cambiar de tecnico mientras nadie este
+     * trabajando en la orden: creada, asignada, en camino (el supervisor
+     * cambia al tecnico en transito) o liberada por el tecnico anterior. La
+     * orden queda ASIGNADA al nuevo tecnico, que debe salir a terreno.
+     */
+    @Transactional
+    public OrdenRespuestaDto asignarTecnico(Long ordenId, Long tecnicoId, String comentario, Long versionEsperada,
+                                            ContextoEmpresa contexto) {
         Permisos.exigirAlguno(contexto, Permisos.GESTION);
         OrdenDeTrabajo orden = buscarDeLaEmpresa(ordenId, contexto);
+        verificarVersion(orden, versionEsperada);
 
         if (!orden.getEstado().admiteAsignacion()) {
             throw new TransicionInvalida("La orden esta " + orden.getEstado()
-                    + "; solo se asigna tecnico a ordenes CREADA o ASIGNADA.");
+                    + "; solo se asigna tecnico a ordenes CREADA, ASIGNADA, EN_DESPLAZAMIENTO o POR_REASIGNAR."
+                    + (orden.getEstado() == EstadoOrden.EN_EJECUCION
+                        ? " Si el tecnico no puede terminar, primero debe liberarla." : ""));
         }
 
         Tecnico tecnico = tecnicos.buscarDeLaEmpresa(tecnicoId, contexto);
@@ -127,15 +159,70 @@ public class OrdenDeTrabajoService {
         }
 
         EstadoOrden anterior = orden.getEstado();
+        String tecnicoAnterior = orden.getAsignadoA();
         orden.asignarA(tecnico);
-        orden = repository.save(orden);
+        orden = repository.saveAndFlush(orden);
         String nota = limpiar(comentario);
-        registrarPaso(orden, anterior, contexto,
-                "Asignada a " + tecnico.getNombre() + (nota == null ? "" : ". " + nota));
+        String paso = tecnicoAnterior == null
+                ? "Asignada a " + tecnico.getNombre()
+                : "Reasignada a " + tecnico.getNombre() + " (antes: " + tecnicoAnterior + ")";
+        registrarPaso(orden, anterior, contexto, paso + (nota == null ? "" : ". " + nota));
 
         emitirEvento(orden, EstadoOrden.ASIGNADA.name(), anterior, contexto, tecnico, nota);
 
         return mapearADto(orden);
+    }
+
+    /**
+     * El tecnico no puede seguir con la orden (falla del vehiculo, salud, falta
+     * un repuesto...). La orden queda POR_REASIGNAR, sin tecnico, con el motivo
+     * en el historial, y el supervisor la ve para asignarla a otro. Lo puede
+     * hacer el tecnico a cargo o alguien de gestion.
+     */
+    @Transactional
+    public OrdenRespuestaDto liberar(Long ordenId, String motivo, Long versionEsperada, ContextoEmpresa contexto) {
+        OrdenDeTrabajo orden = buscarDeLaEmpresa(ordenId, contexto);
+        verificarVersion(orden, versionEsperada);
+        String razon = limpiar(motivo);
+        if (razon == null) {
+            throw new SolicitudInvalida("Indica el motivo por el que no se puede seguir con la orden.");
+        }
+        if (!Permisos.gestiona(contexto)) {
+            if (!contexto.tieneRol(Permisos.TECNICO)) {
+                throw new AccesoDenegado("Solo el tecnico a cargo o un supervisor pueden liberar la orden.");
+            }
+            Tecnico yo = tecnicos.delUsuario(contexto);
+            if (!yo.getId().equals(orden.getTecnicoId())) {
+                throw new AccesoDenegado("La orden #" + orden.getId() + " no esta asignada a ti.");
+            }
+        }
+        if (!orden.getEstado().admiteLiberacion()) {
+            throw new TransicionInvalida("La orden esta " + orden.getEstado()
+                    + "; solo se libera una orden ASIGNADA, EN_DESPLAZAMIENTO o EN_EJECUCION.");
+        }
+
+        Tecnico anteriorTecnico = orden.getTecnicoId() == null ? null
+                : tecnicoRepository.findById(orden.getTecnicoId()).orElse(null);
+        String nombreAnterior = orden.getAsignadoA();
+        EstadoOrden anterior = orden.getEstado();
+        orden.liberar();
+        orden = repository.saveAndFlush(orden);
+        registrarPaso(orden, anterior, contexto,
+                "Liberada" + (nombreAnterior == null ? "" : " por " + nombreAnterior) + ": " + razon);
+
+        // El evento lleva al tecnico que la libero: notify avisa al cliente y
+        // audit deja constancia de quien y por que.
+        emitirEvento(orden, EstadoOrden.POR_REASIGNAR.name(), anterior, contexto, anteriorTecnico, razon);
+
+        return mapearADto(orden);
+    }
+
+    /** 409 si la orden ya no esta en la version que vio quien hace el cambio. */
+    private static void verificarVersion(OrdenDeTrabajo orden, Long versionEsperada) {
+        if (versionEsperada != null && orden.getVersion() != null && !versionEsperada.equals(orden.getVersion())) {
+            throw new Conflicto("La orden #" + orden.getId() + " cambio mientras la revisabas (ahora esta "
+                    + orden.getEstado() + "). Actualiza la pantalla y vuelve a intentarlo.");
+        }
     }
 
     /**
@@ -152,11 +239,35 @@ public class OrdenDeTrabajoService {
                 throw new AccesoDenegado("La orden #" + orden.getId() + " no esta asignada a ti.");
             }
             if (destino != null && !ESTADOS_DEL_TECNICO.contains(destino)) {
-                throw new AccesoDenegado("Un tecnico solo marca En desplazamiento, En ejecucion o Cerrada.");
+                throw new AccesoDenegado("Un tecnico solo marca En desplazamiento, En ejecucion o Cerrada. "
+                        + "Si no puede seguir, debe liberar la orden.");
             }
             return;
         }
+        if (contexto.tieneRol("CLIENTE")) {
+            autorizarCancelacionDelCliente(orden, destino, contexto);
+            return;
+        }
         throw new AccesoDenegado("Tu rol no permite cambiar el estado de las ordenes.");
+    }
+
+    /**
+     * El cliente solo puede cancelar su propia orden, y solo antes de que el
+     * tecnico salga a terreno: despues ya hay un desplazamiento en curso y la
+     * cancelacion la decide el supervisor.
+     */
+    private static void autorizarCancelacionDelCliente(OrdenDeTrabajo orden, EstadoOrden destino,
+                                                       ContextoEmpresa contexto) {
+        if (contexto.userOid() == null || !contexto.userOid().equals(orden.getCreadorId())) {
+            throw new AccesoDenegado("Solo puedes cambiar las ordenes que creaste.");
+        }
+        if (destino != EstadoOrden.CANCELADA) {
+            throw new AccesoDenegado("Como cliente solo puedes cancelar tu orden.");
+        }
+        if (!orden.getEstado().admiteCancelacionDelCliente()) {
+            throw new TransicionInvalida("El tecnico ya va en camino o esta trabajando en la orden #"
+                    + orden.getId() + ". Para cancelarla, comunicate con el supervisor.");
+        }
     }
 
     /**
@@ -266,6 +377,10 @@ public class OrdenDeTrabajoService {
             throw new TransicionInvalida("Para pasar a ASIGNADA hay que asignar un tecnico (PUT /api/workorders/"
                     + orden.getId() + "/asignacion).");
         }
+        if (destino == EstadoOrden.POR_REASIGNAR) {
+            throw new TransicionInvalida("Para liberar la orden indica el motivo (PUT /api/workorders/"
+                    + orden.getId() + "/liberacion).");
+        }
         if (!actual.puedePasarA(destino)) {
             if (actual == EstadoOrden.CREADA) {
                 throw new TransicionInvalida("No se puede pasar a " + destino + " sin ASIGNAR un tecnico.");
@@ -310,7 +425,10 @@ public class OrdenDeTrabajoService {
                 tecnico == null ? null : tecnico.getTelefono(),
                 nota
         );
+        // RabbitMQ: las tareas obligatorias (auditar, descontar stock, avisar).
         publisher.publicarEvento(evento);
+        // Kafka: el flujo continuo para analitica en vivo y alertas de SLA.
+        actividad.publicar(ActividadOrdenEvento.desde(evento, contexto.nombre(), orden.getFechaCreacion()));
     }
 
     private OrdenRespuestaDto mapearADto(OrdenDeTrabajo orden) {
@@ -323,7 +441,8 @@ public class OrdenDeTrabajoService {
                 orden.getFechaCreacion(),
                 orden.getFechaActualizacion(),
                 orden.getTecnicoId(),
-                orden.getCreadorId()
+                orden.getCreadorId(),
+                orden.getVersion()
         );
     }
 }

@@ -12,5 +12,8 @@ public record OrdenRespuestaDto(
         LocalDateTime fechaCreacion,
         LocalDateTime fechaActualizacion,
         Long tecnicoId,
-        String creadorId
+        String creadorId,
+        // Version de la orden: el frontend la devuelve al cambiarla para
+        // detectar que otra persona la modifico entretanto (409).
+        Long version
 ) {}

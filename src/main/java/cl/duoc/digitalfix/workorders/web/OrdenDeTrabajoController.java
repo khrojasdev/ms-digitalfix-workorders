@@ -7,6 +7,7 @@ import cl.duoc.digitalfix.workorders.error.SolicitudInvalida;
 import cl.duoc.digitalfix.workorders.service.OrdenDeTrabajoService;
 import cl.duoc.digitalfix.workorders.web.dto.AsignacionDto;
 import cl.duoc.digitalfix.workorders.web.dto.CambioEstadoDto;
+import cl.duoc.digitalfix.workorders.web.dto.LiberacionDto;
 import cl.duoc.digitalfix.workorders.web.dto.MisOrdenesDto;
 import cl.duoc.digitalfix.workorders.web.dto.OrdenDetalleDto;
 import cl.duoc.digitalfix.workorders.web.dto.OrdenRespuestaDto;
@@ -79,8 +80,21 @@ public class OrdenDeTrabajoController {
             @PathVariable Long id,
             @Valid @RequestBody CambioEstadoDto cambio) {
         ContextoEmpresa contexto = obtenerContexto();
-        OrdenRespuestaDto respuesta = service.cambiarEstado(id, interpretar(cambio.status()), cambio.comentario(), contexto);
+        OrdenRespuestaDto respuesta = service.cambiarEstado(id, interpretar(cambio.status()), cambio.comentario(),
+                cambio.version(), contexto);
         return ResponseEntity.ok(respuesta);
+    }
+
+    /**
+     * El tecnico informa que no puede seguir con la orden:
+     * PUT /api/workorders/{id}/liberacion con {"motivo": "Se averio la camioneta"}.
+     * La orden queda POR_REASIGNAR para que el supervisor asigne a otro.
+     */
+    @PutMapping("/{id}/liberacion")
+    public ResponseEntity<OrdenRespuestaDto> liberar(
+            @PathVariable Long id,
+            @Valid @RequestBody LiberacionDto liberacion) {
+        return ResponseEntity.ok(service.liberar(id, liberacion.motivo(), liberacion.version(), obtenerContexto()));
     }
 
     /** El supervisor asigna un tecnico: PUT /api/workorders/{id}/asignacion con {"tecnicoId": 3}. */
@@ -89,7 +103,8 @@ public class OrdenDeTrabajoController {
             @PathVariable Long id,
             @Valid @RequestBody AsignacionDto asignacion) {
         ContextoEmpresa contexto = obtenerContexto();
-        return ResponseEntity.ok(service.asignarTecnico(id, asignacion.tecnicoId(), asignacion.comentario(), contexto));
+        return ResponseEntity.ok(service.asignarTecnico(id, asignacion.tecnicoId(), asignacion.comentario(),
+                asignacion.version(), contexto));
     }
 
     /** Forma anterior (?nuevoEstado=), se mantiene para no romper al frontend actual. */

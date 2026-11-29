@@ -149,7 +149,7 @@ class FlujoDeOrdenTest {
     }
 
     @Test
-    void reasignarAntesDeSalirATerreno() throws Exception {
+    void reasignarHastaQueElTecnicoEmpiezaATrabajar() throws Exception {
         long primero = crearTecnico("uno@digitalfix.cl");
         long segundo = crearTecnico("dos@digitalfix.cl");
         long orden = crearOrden();
@@ -161,8 +161,15 @@ class FlujoDeOrdenTest {
         assertThat(reasignada.estadoAnterior()).isEqualTo("ASIGNADA");
         assertThat(reasignada.tecnicoEmail()).isEqualTo("dos@digitalfix.cl");
 
+        // En transito tambien se puede cambiar de tecnico: el nuevo debe salir a terreno.
         cambiarA(orden, "EN_DESPLAZAMIENTO").andExpect(status().isOk());
-        asignar(orden, primero).andExpect(status().isConflict());
+        asignar(orden, primero).andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("ASIGNADA"));
+        assertThat(ultimoEvento().estadoAnterior()).isEqualTo("EN_DESPLAZAMIENTO");
+
+        // Con el tecnico trabajando ya no: primero tiene que liberarla.
+        cambiarA(orden, "EN_DESPLAZAMIENTO").andExpect(status().isOk());
+        cambiarA(orden, "EN_EJECUCION").andExpect(status().isOk());
+        asignar(orden, segundo).andExpect(status().isConflict());
     }
 
     @Test

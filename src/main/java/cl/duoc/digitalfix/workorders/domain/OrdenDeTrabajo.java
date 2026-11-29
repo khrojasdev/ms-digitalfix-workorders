@@ -39,6 +39,14 @@ public class OrdenDeTrabajo {
     @Column(name = "fecha_actualizacion", nullable = false)
     private LocalDateTime fechaActualizacion;
 
+    /**
+     * Control de concurrencia optimista: si dos personas cambian la misma orden
+     * a la vez, la segunda escritura falla en vez de pisar a la primera.
+     */
+    @Version
+    @Column(name = "version_fila", nullable = false)
+    private Long version;
+
     public OrdenDeTrabajo() {}
 
     public OrdenDeTrabajo(Long servicioId, Long empresaId, String creadorId, String comentarios) {
@@ -79,6 +87,18 @@ public class OrdenDeTrabajo {
         this.asignadoA = tecnico.getNombre();
         this.estado = EstadoOrden.ASIGNADA;
     }
+
+    /**
+     * El tecnico ya no puede seguir con la orden: queda sin tecnico, esperando
+     * que el supervisor asigne a otro.
+     */
+    public void liberar() {
+        this.tecnicoId = null;
+        this.asignadoA = null;
+        this.estado = EstadoOrden.POR_REASIGNAR;
+    }
+
+    public Long getVersion() { return version; }
 
     public EstadoOrden getEstado() { return estado; }
     public void setEstado(EstadoOrden estado) { this.estado = estado; }
