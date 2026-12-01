@@ -26,7 +26,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * Rol TECNICO: entra con su cuenta, queda vinculado a su ficha por el correo,
- * ve solo sus ordenes y las avanza en terreno.
+ * ve solo sus ordenes, las avanza en terreno y, por una emergencia, las
+ * cancela con motivo.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -104,11 +105,35 @@ class RolTecnicoTest {
     }
 
     @Test
-    void noPuedeCancelarNiSaltarseEtapas() throws Exception {
+    void noSeSaltaEtapas() throws Exception {
         long orden = ordenAsignadaA(altaTecnico("luis@digitalfix.cl"));
 
-        marcar("oid-luis", "luis@digitalfix.cl", orden, "CANCELADA").andExpect(status().isForbidden());
         marcar("oid-luis", "luis@digitalfix.cl", orden, "CERRADA").andExpect(status().isConflict());
+    }
+
+    @Test
+    void cancelaPorEmergenciaSoloConMotivo() throws Exception {
+        long orden = ordenAsignadaA(altaTecnico("luis@digitalfix.cl"));
+
+        // Sin motivo no se cancela: es lo que justifica dejar al cliente sin servicio.
+        marcar("oid-luis", "luis@digitalfix.cl", orden, "CANCELADA").andExpect(status().isBadRequest());
+
+        tecnico("oid-luis", "luis@digitalfix.cl", put("/api/workorders/" + orden + "/status")
+                .content("{\"status\":\"CANCELADA\",\"comentario\":\"Accidente en la ruta\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("CANCELADA"));
+    }
+
+    @Test
+    void cancelaPorEmergenciaConElTrabajoEmpezado() throws Exception {
+        long orden = ordenAsignadaA(altaTecnico("luis@digitalfix.cl"));
+        marcar("oid-luis", "luis@digitalfix.cl", orden, "EN_DESPLAZAMIENTO").andExpect(status().isOk());
+        marcar("oid-luis", "luis@digitalfix.cl", orden, "EN_EJECUCION").andExpect(status().isOk());
+
+        tecnico("oid-luis", "luis@digitalfix.cl", put("/api/workorders/" + orden + "/status")
+                .content("{\"status\":\"CANCELADA\",\"comentario\":\"Fuga de gas en el edificio\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("CANCELADA"));
     }
 
     @Test

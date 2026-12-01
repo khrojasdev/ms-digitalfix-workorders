@@ -23,13 +23,14 @@ Todas las rutas llegan por el BFF, que agrega la empresa, el usuario y los roles
 | GET | `/api/workorders?status=&from=&to=` | todos menos TECNICO | Lista con filtros opcionales; el CLIENTE ve solo las suyas |
 | GET | `/api/workorders/{id}` | segun rol | Detalle con su historial (CLIENTE: las suyas; TECNICO: las asignadas) |
 | GET | `/api/workorders/mias` | TECNICO | Su ficha y sus ordenes asignadas |
-| PUT | `/api/workorders/{id}/status` | ADMIN, SUPERVISOR, TECNICO, CLIENTE (solo cancelar) | `{"status": "...", "comentario": "opcional", "version": 4}` |
+| PUT | `/api/workorders/{id}/status` | ADMIN, SUPERVISOR, TECNICO, CLIENTE (solo cancelar) | `{"status": "...", "comentario": "opcional", "version": 4}`; el `comentario` es obligatorio si el TECNICO cancela |
 | PUT | `/api/workorders/{id}/asignacion` | ADMIN, SUPERVISOR | `{"tecnicoId": 3, "comentario": "opcional", "version": 4}`; tambien reasigna |
 | PUT | `/api/workorders/{id}/liberacion` | TECNICO a cargo, ADMIN, SUPERVISOR | `{"motivo": "Se averio la camioneta"}`; la orden queda POR_REASIGNAR |
 | GET/POST/PUT/DELETE | `/api/workorders/tecnicos` | ADMIN, SUPERVISOR | Tecnicos de terreno |
 
 Ciclo de la orden: `CREADA -> ASIGNADA -> EN_DESPLAZAMIENTO -> EN_EJECUCION -> CERRADA`,
-con `CANCELADA` desde CREADA, ASIGNADA, EN_DESPLAZAMIENTO o POR_REASIGNAR. Un cambio no
+con `CANCELADA` desde cualquier estado que no sea final (CREADA, ASIGNADA,
+EN_DESPLAZAMIENTO, EN_EJECUCION o POR_REASIGNAR). Un cambio no
 permitido responde 409 (por ejemplo "No se puede pasar a EN_EJECUCION sin ASIGNAR un tecnico").
 
 ### Casos borde
@@ -39,6 +40,12 @@ permitido responde 409 (por ejemplo "No se puede pasar a EN_EJECUCION sin ASIGNA
   Queda `POR_REASIGNAR`, sin tecnico, con "Liberada por <nombre>: <motivo>" en el
   historial. Sale de sus ordenes y deja de poder tocarla. A POR_REASIGNAR no se llega
   con un cambio de estado suelto: solo por `/liberacion`.
+- **Emergencia en terreno.** Si la orden ya no se puede hacer (accidente, el lugar
+  no es seguro, el cliente no esta), el tecnico a cargo la cancela desde ASIGNADA,
+  EN_DESPLAZAMIENTO o EN_EJECUCION mandando `comentario` con el motivo; sin motivo
+  responde 400. Se avisa al cliente, queda en la auditoria y el stock reservado
+  vuelve al catalogo. Si el trabajo si se puede hacer pero no por el, lo correcto
+  es liberar la orden, no cancelarla.
 - **Reasignar en transito.** El supervisor puede asignar otro tecnico con la orden
   ASIGNADA, EN_DESPLAZAMIENTO o POR_REASIGNAR. La orden vuelve a ASIGNADA y el
   historial dice "Reasignada a X (antes: Y)". Con la orden EN_EJECUCION hay que
