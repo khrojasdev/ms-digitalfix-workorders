@@ -35,9 +35,13 @@ import java.util.UUID;
 @Service
 public class OrdenDeTrabajoService {
 
-    /** Lo que un TECNICO puede marcar en sus ordenes: el avance en terreno, no cancelar. */
+    /**
+     * Lo que un TECNICO puede marcar en sus ordenes: el avance en terreno y,
+     * por una emergencia y siempre con motivo, la cancelacion.
+     */
     private static final Set<EstadoOrden> ESTADOS_DEL_TECNICO =
-            EnumSet.of(EstadoOrden.EN_DESPLAZAMIENTO, EstadoOrden.EN_EJECUCION, EstadoOrden.CERRADA);
+            EnumSet.of(EstadoOrden.EN_DESPLAZAMIENTO, EstadoOrden.EN_EJECUCION, EstadoOrden.CERRADA,
+                    EstadoOrden.CANCELADA);
 
     private final OrdenDeTrabajoRepository repository;
     private final OrdenEventoPublisher publisher;
@@ -101,6 +105,7 @@ public class OrdenDeTrabajoService {
         verificarVersion(orden, versionEsperada);
 
         autorizarCambio(orden, nuevoEstado, contexto);
+        exigirMotivoDeEmergencia(nuevoEstado, comentario, contexto);
         validarTransicion(orden, nuevoEstado);
 
         EstadoOrden anterior = orden.getEstado();
@@ -227,7 +232,8 @@ public class OrdenDeTrabajoService {
 
     /**
      * ADMIN y SUPERVISOR cambian cualquier orden de su empresa. El TECNICO solo
-     * las suyas, y solo para avanzar en terreno (no cancela). El resto, no.
+     * las suyas: para avanzar en terreno y para cancelarlas por una emergencia.
+     * El resto, no.
      */
     private void autorizarCambio(OrdenDeTrabajo orden, EstadoOrden destino, ContextoEmpresa contexto) {
         if (Permisos.gestiona(contexto)) {
@@ -239,8 +245,12 @@ public class OrdenDeTrabajoService {
                 throw new AccesoDenegado("La orden #" + orden.getId() + " no esta asignada a ti.");
             }
             if (destino != null && !ESTADOS_DEL_TECNICO.contains(destino)) {
-                throw new AccesoDenegado("Un tecnico solo marca En desplazamiento, En ejecucion o Cerrada. "
-                        + "Si no puede seguir, debe liberar la orden.");
+                throw new AccesoDenegado("Un tecnico solo marca En desplazamiento, En ejecucion o Cerrada, "
+                        + "o cancela por una emergencia. Si solo el no puede seguir, debe liberar la orden.");
+            }
+            if (destino == EstadoOrden.CANCELADA && !orden.getEstado().admiteCancelacionDelTecnico()) {
+                throw new TransicionInvalida("Solo puedes cancelar una orden que tengas a cargo; la #"
+                        + orden.getId() + " esta " + orden.getEstado() + ".");
             }
             return;
         }
@@ -249,6 +259,18 @@ public class OrdenDeTrabajoService {
             return;
         }
         throw new AccesoDenegado("Tu rol no permite cambiar el estado de las ordenes.");
+    }
+
+    /**
+     * Si el tecnico cancela su orden, el motivo es obligatorio: queda en el
+     * historial, en la auditoria y en el aviso al supervisor, que es lo que
+     * justifica dejar al cliente sin el servicio. Quien gestiona no lo necesita.
+     */
+    private void exigirMotivoDeEmergencia(EstadoOrden destino, String comentario, ContextoEmpresa contexto) {
+        if (destino == EstadoOrden.CANCELADA && !Permisos.gestiona(contexto)
+                && contexto.tieneRol(Permisos.TECNICO) && limpiar(comentario) == null) {
+            throw new SolicitudInvalida("Indica el motivo de la emergencia para cancelar la orden.");
+        }
     }
 
     /**

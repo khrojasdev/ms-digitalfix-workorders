@@ -10,8 +10,8 @@ import java.util.Set;
  *
  * <pre>
  * CREADA -> ASIGNADA -> EN_DESPLAZAMIENTO -> EN_EJECUCION -> CERRADA
- *    \          \               \
- *     +----------+---------------+--> CANCELADA
+ *    \          \               \                \
+ *     +----------+---------------+----------------+--> CANCELADA
  *
  * ASIGNADA / EN_DESPLAZAMIENTO / EN_EJECUCION --(el tecnico no puede seguir)--> POR_REASIGNAR
  * POR_REASIGNAR --(se asigna otro tecnico)--> ASIGNADA
@@ -38,7 +38,9 @@ public enum EstadoOrden {
             case CREADA -> EnumSet.of(CANCELADA);
             case ASIGNADA -> EnumSet.of(EN_DESPLAZAMIENTO, CANCELADA, POR_REASIGNAR);
             case EN_DESPLAZAMIENTO -> EnumSet.of(EN_EJECUCION, CANCELADA, POR_REASIGNAR);
-            case EN_EJECUCION -> EnumSet.of(CERRADA, POR_REASIGNAR);
+            // CANCELADA tambien con el trabajo empezado: una emergencia en
+            // terreno (el tecnico, con motivo) o la decision del supervisor.
+            case EN_EJECUCION -> EnumSet.of(CERRADA, POR_REASIGNAR, CANCELADA);
             case POR_REASIGNAR -> EnumSet.of(CANCELADA);
             case CERRADA, CANCELADA -> EnumSet.noneOf(EstadoOrden.class);
         };
@@ -68,6 +70,15 @@ public enum EstadoOrden {
 
     /** El tecnico puede liberarla (no puede seguir) mientras la tenga a cargo. */
     public boolean admiteLiberacion() {
+        return tieneTecnicoActivo();
+    }
+
+    /**
+     * El tecnico a cargo puede cancelar la orden por una emergencia en terreno
+     * (siempre con motivo). Si solo el no puede seguir, lo correcto es liberar
+     * la orden para que la tome otro; cancelar deja al cliente sin el servicio.
+     */
+    public boolean admiteCancelacionDelTecnico() {
         return tieneTecnicoActivo();
     }
 

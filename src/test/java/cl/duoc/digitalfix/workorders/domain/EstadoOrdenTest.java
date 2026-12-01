@@ -52,10 +52,21 @@ class EstadoOrdenTest {
     }
 
     @Test
+    void elTecnicoCancelaPorEmergenciaMientrasTengaLaOrdenACargo() {
+        assertThat(ASIGNADA.admiteCancelacionDelTecnico()).isTrue();
+        assertThat(EN_DESPLAZAMIENTO.admiteCancelacionDelTecnico()).isTrue();
+        assertThat(EN_EJECUCION.admiteCancelacionDelTecnico()).isTrue();
+        assertThat(CREADA.admiteCancelacionDelTecnico()).isFalse();
+        assertThat(POR_REASIGNAR.admiteCancelacionDelTecnico()).isFalse();
+        // Una emergencia en terreno cancela tambien el trabajo ya empezado.
+        assertThat(EN_EJECUCION.puedePasarA(CANCELADA)).isTrue();
+    }
+
+    @Test
     void cerradaYCanceladaSonFinales() {
         assertThat(CERRADA.siguientes()).isEmpty();
         assertThat(CANCELADA.siguientes()).isEmpty();
-        assertThat(EN_EJECUCION.puedePasarA(CANCELADA)).isFalse();
+        assertThat(CERRADA.puedePasarA(CANCELADA)).isFalse();
     }
 
     @Test
